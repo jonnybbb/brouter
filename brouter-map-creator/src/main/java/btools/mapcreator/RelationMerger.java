@@ -4,7 +4,9 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import btools.expressions.BExpressionContextWay;
@@ -25,6 +27,9 @@ public class RelationMerger extends MapCreatorBase {
   private BExpressionContextWay expctxReport;
   private BExpressionContextWay expctxCheck;
   // private BExpressionContext expctxStat;
+
+  private String[][] extraRelationTags = {{"cycle_highway", "yes"}};
+  private Map<String, CompactLongSet> routeTagSets;
 
   private DataOutputStream wayOutStream;
 
@@ -62,6 +67,8 @@ public class RelationMerger extends MapCreatorBase {
         String route = dis.readUTF();
         String network = dis.readUTF();
         String state = dis.readUTF();
+        String chw = dis.readUTF();
+
         int value = "proposed".equals(state) ? 3 : 2; // 2=yes, 3=proposed
 
         String tagname = "route_" + route + "_" + network;
@@ -76,6 +83,25 @@ public class RelationMerger extends MapCreatorBase {
           }
         }
 
+        List<String> tmpRouteTagList = null;
+        for (String[] tag: extraRelationTags) {
+          if (chw.startsWith(tag[0]) && chw.endsWith(tag[1])) {
+            int nameIdx = expctxCheck.getLookupNameIdx(tag[0]);
+            if (nameIdx >= 0 && value == 2) { // value for route is not proposed
+              int valueIdx = expctxCheck.getLookupValueIdx(nameIdx, tag[1]);
+              if (valueIdx > 1) {
+                String newTag = tag[0] + "_" + valueIdx;
+                if (routeTagSets == null) {
+                  routeTagSets = new HashMap<>();
+                  routeTagSets.put(newTag, new CompactLongSet());
+                }
+                if (tmpRouteTagList == null) tmpRouteTagList = new ArrayList<>();
+                tmpRouteTagList.add(newTag);
+              }
+            }
+          }
+        }
+
         for (; ; ) {
           long wid = readId(dis);
           if (wid == -1) break;
@@ -83,6 +109,12 @@ public class RelationMerger extends MapCreatorBase {
           if (routeset != null && !routeset.contains(wid)) {
             routeset.add(wid);
             routesetall.add(wid);
+          }
+          if (tmpRouteTagList != null) {
+            for (String newTag: tmpRouteTagList) {
+              CompactLongSet tmpRouteTags = routeTagSets.get(newTag);
+              if (tmpRouteTags != null) tmpRouteTags.add(wid);
+            }
           }
         }
       }
@@ -93,6 +125,13 @@ public class RelationMerger extends MapCreatorBase {
       CompactLongSet routeset = new FrozenLongSet(routesets.get(key));
       routesets.put(key, routeset);
       System.out.println("marked " + routeset.size() + " routes for key: " + key);
+    }
+    if (routeTagSets != null) {
+      for (String key : routeTagSets.keySet()) {
+        CompactLongSet routeset = new FrozenLongSet(routeTagSets.get(key));
+        routeTagSets.put(key, routeset);
+        System.out.println("extra key " + routeset.size() + " routes for key: " + key);
+      }
     }
   }
 
@@ -132,6 +171,19 @@ public class RelationMerger extends MapCreatorBase {
             String tagname = key.substring(0, sepIdx);
             int val = Integer.parseInt(key.substring(sepIdx + 1));
             expctxReport.addSmallestLookupValue(tagname, val);
+          }
+        }
+        if (routeTagSets != null) {
+          for (String key: routeTagSets.keySet()) {
+            CompactLongSet tmpRouteTags = routeTagSets.get(key);
+            if (tmpRouteTags != null) {
+              if (tmpRouteTags.contains(data.wid)) {
+                int sepIdx = key.lastIndexOf('_');
+                String tagname = key.substring(0, sepIdx);
+                int val = Integer.parseInt(key.substring(sepIdx + 1));
+                expctxReport.addLookupValue(tagname, val); // 2=yes
+              }
+            }
           }
         }
         data.description = expctxReport.encode();
