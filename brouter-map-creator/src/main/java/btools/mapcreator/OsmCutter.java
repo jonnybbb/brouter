@@ -60,6 +60,8 @@ public class OsmCutter extends MapCreatorBase {
   private BExpressionContextWay _expctxWay;
   private BExpressionContextNode _expctxNode;
 
+  boolean showLookupEntries = Boolean.getBoolean("showLookupEntries");
+
   public void process(File lookupFile, File outTileDir, File wayFile, File relFile, File resFile, File profileFile, File mapFile) throws Exception {
     if (!lookupFile.exists()) {
       throw new IllegalArgumentException("lookup-file: " + lookupFile + " does not exist");
@@ -99,10 +101,13 @@ public class OsmCutter extends MapCreatorBase {
       restrictionsDos.close();
     }
 
-//    System.out.println( "-------- way-statistics -------- " );
-//    _expctxWayStat.dumpStatistics();
-//    System.out.println( "-------- node-statistics -------- " );
-//    _expctxNodeStat.dumpStatistics();
+    if (showLookupEntries) {
+      System.out.println("-------- way-statistics -------- ");
+      _expctxWay.dumpStatistics();
+      System.out.println("-------- node-statistics -------- ");
+      _expctxNode.dumpStatistics();
+      System.out.println("--------------------------------- ");
+    }
 
     System.out.println(statsLine());
   }
@@ -135,6 +140,7 @@ public class OsmCutter extends MapCreatorBase {
     }
 
     if (n.getTagsOrNull() != null) {
+      generatePseudoTags(n.getTagsOrNull());
       int[] lookupData = _expctxNode.createNewLookupData();
       for (Map.Entry<String, String> e : n.getTagsOrNull().entrySet()) {
         _expctxNode.addLookupValue(e.getKey(), e.getValue(), lookupData);
@@ -154,6 +160,14 @@ public class OsmCutter extends MapCreatorBase {
 
 
   private void generatePseudoTags(Map<String, String> map) {
+    // access=unknown collides with the reserved lookup index used for
+    // absent/unrecognized values (see BExpressionContext#addLookupValue),
+    // so it decodes identically to no access tag at all. Rewrite it here
+    // so lookups.dat can alias it to a distinct, non-fallback value.
+    if ("unknown".equals(map.get("access"))) {
+      map.put("access", "value_unknown");
+    }
+
     // add pseudo.tags for concrete:lanes and concrete:plates
 
     String concrete = null;
@@ -243,10 +257,14 @@ public class OsmCutter extends MapCreatorBase {
     if (network == null) network = "";
     String state = r.getTag("state");
     if (state == null) state = "";
+    String chw = r.getTag("cycle_highway");
+    if (chw == null) chw = "";
+    else chw = "cycle_highway=" + chw;
     writeId(cyclewayDos, r.rid);
     cyclewayDos.writeUTF(route);
     cyclewayDos.writeUTF(network);
     cyclewayDos.writeUTF(state);
+    cyclewayDos.writeUTF(chw);
     for (int i = 0; i < r.ways.size(); i++) {
       long wid = r.ways.get(i);
       writeId(cyclewayDos, wid);
